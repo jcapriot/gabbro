@@ -14,7 +14,7 @@ use same_file::Handle;
 
 use super::arrow::{ArrowIn, ArrowOut, MAGIC};
 use super::stream::{std_is_file, stream_path, Std};
-use super::zarr::{ZarrIn, ZarrOut};
+use super::zarr::{Compression, ZarrIn, ZarrOut};
 use super::rsf::check_writable;
 use super::{Block, Dtype, RsfIn, Layout, RsfOut, Sink, Source};
 use crate::meta::Meta;
@@ -184,6 +184,14 @@ impl Writer {
     /// layouts, and a store can't go to stdout. RSF also refuses a cube
     /// it can't hold (see [`check_writable`]), before anything is created.
     pub fn create_as(path: Option<&Path>, meta: &Meta, dtype: Dtype, container: Option<Container>, layout: Layout, inputs: &[PathBuf]) -> Result<Writer> {
+        Self::create_with_compression(path, meta, dtype, container, layout, inputs, None)
+    }
+
+    /// Like create_as, with an explicit compression preset only for Zarr stores.
+    pub fn create_with_compression(
+        path: Option<&Path>, meta: &Meta, dtype: Dtype, container: Option<Container>,
+        layout: Layout, inputs: &[PathBuf], compression: Option<Compression>,
+    ) -> Result<Writer> {
         let kind = match (container, path) {
             (Some(c), _) => c,
             (None, Some(p)) if is_stream_name(p) => Container::Arrow,
@@ -192,6 +200,9 @@ impl Writer {
             (None, None) if layout != Layout::Auto => Container::Rsf,
             (None, None) => Container::Arrow,
         };
+        if compression.is_some() && kind != Container::Zarr {
+            bail!("compression requires Zarr output");
+        }
         if layout != Layout::Auto && kind != Container::Rsf {
             let what = kind.what();
             match (container, path) {
@@ -210,7 +221,7 @@ impl Writer {
                 check_writable(meta, dtype)?;
                 Ok(Writer::Rsf(RsfOut::create_guarded(path, layout, inputs)?))
             }
-            (Container::Zarr, Some(p)) => Ok(Writer::Zarr(ZarrOut::create(p, inputs)?)),
+            (Container::Zarr, Some(p)) => Ok(Writer::Zarr(ZarrOut::create(p, inputs)?.with_compression(compression.unwrap_or_default()))),
             (Container::Zarr, None) => {
                 bail!("a zarr store is a directory, so it can't go to standard output; name the output")
             }

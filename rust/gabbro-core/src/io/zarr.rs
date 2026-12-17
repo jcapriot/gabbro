@@ -11,8 +11,7 @@
 //! decimal strings, `n` carried by the shape), the free keys and the
 //! history. Chunks are whole traces: the array is cut only along its
 //! slowest axis, so a pipeline's blocks read and write whole chunks.
-//! Written chunks are raw samples with no compressor, as RSF's are
-//! (compressed stores, zarr-python's zstd default among them, still read).
+//! Chunks are uncompressed unless a lossless preset is selected.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -390,10 +389,69 @@ impl Source for ZarrIn {
     }
 }
 
+/// Lossless Zarr v3 output presets. Readers use the array's codec metadata.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Compression {
+    #[default]
+    None,
+    Portable,
+    Fast,
+    Compact,
+    Pcodec,
+}
+
+impl std::str::FromStr for Compression {
+    type Err = String;
+
+    fn from_str(s: &str) -> std::result::Result<Self, String> {
+        match s {
+            "none" => Ok(Self::None),
+            "portable" => Ok(Self::Portable),
+            "fast" => Ok(Self::Fast),
+            "compact" => Ok(Self::Compact),
+            "pcodec" => Ok(Self::Pcodec),
+            _ => Err(format!("unknown compression '{s}', expected none, portable, fast, compact or pcodec")),
+        }
+    }
+}
+
+impl Compression {
+    fn configure(self, builder: &mut ArrayBuilder, dtype: Dtype, path: &Path) -> Result<()> {
+        use zarrs::array::codec::{BloscCodec, BloscCompressor, BloscShuffleMode, PcodecCodec, PcodecCodecConfiguration, ZstdCodec};
+        match self {
+            Self::None => {}
+            Self::Portable => {
+                builder.bytes_to_bytes_codecs(vec![Arc::new(ZstdCodec::new(1, false))]);
+            }
+            Self::Fast | Self::Compact => {
+                let (codec, shuffle) = if self == Self::Fast {
+                    (BloscCompressor::LZ4, BloscShuffleMode::BitShuffle)
+                } else {
+                    (BloscCompressor::Zstd, BloscShuffleMode::Shuffle)
+                };
+                let blosc = BloscCodec::new(codec, 3u8.try_into().unwrap(), None, shuffle, Some(dtype.size()))
+                    .map_err(|e| zerr(path, e))?;
+                builder.bytes_to_bytes_codecs(vec![Arc::new(blosc)]);
+            }
+            Self::Pcodec => {
+                if dtype.size() == 1 || dtype.is_complex() {
+                    bail!("pcodec requires real samples at least 16 bits wide, got {dtype}");
+                }
+                // Pcodec serializes the typed array directly, with level 8 and automatic prediction.
+                let codec = PcodecCodec::new_with_configuration(&PcodecCodecConfiguration::default())
+                    .map_err(|e| zerr(path, e))?;
+                builder.array_to_bytes_codec(Arc::new(codec));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// A store open for writing. The array is made when the header comes
 /// (`Sink::start`), then filled a chunk of whole traces at a time.
 /// Dropped without `finish`, the store is removed.
 pub struct ZarrOut {
+    compression: Compression,
     path: PathBuf,
     state: Option<Writing>,
     done: bool,
@@ -411,6 +469,11 @@ struct Writing {
 }
 
 impl ZarrOut {
+    pub fn with_compression(mut self, compression: Compression) -> Self {
+        self.compression = compression;
+        self
+    }
+
     /// A store to be written at `path`: refused when `path` exists and is
     /// not a zarr array (somebody's data); an existing store is replaced
     /// whole when the header comes.
@@ -426,7 +489,7 @@ impl ZarrOut {
         if inputs.iter().any(|i| same_file::is_same_file(i, path).unwrap_or(false) || holds(i)) {
             bail!("'{}' is also an input; a tool cannot read and overwrite one store. write to another name, then mv", path.display());
         }
-        Ok(ZarrOut { path: path.to_path_buf(), state: None, done: false })
+        Ok(ZarrOut { compression: Compression::None, path: path.to_path_buf(), state: None, done: false })
     }
 
     /// Write `bytes`, whole rows of the slowest axis, after those written:
@@ -491,6 +554,22 @@ impl Sink for ZarrOut {
         let row_bytes = shape[1..].iter().product::<u64>() as usize * dtype.size();
         let chunk = chunk_shape(&shape, dtype.size());
         let rows = chunk[0];
+        let fill: zarrs::array::FillValue = match dtype {
+            Dtype::I8 => 0i8.into(),
+            Dtype::I16 => 0i16.into(),
+            Dtype::I32 => 0i32.into(),
+            Dtype::I64 => 0i64.into(),
+            Dtype::U8 => 0u8.into(),
+            Dtype::U16 => 0u16.into(),
+            Dtype::U32 => 0u32.into(),
+            Dtype::U64 => 0u64.into(),
+            Dtype::F32 => 0.0f32.into(),
+            Dtype::F64 => 0.0f64.into(),
+            Dtype::C32 => Complex::new(0.0f32, 0.0).into(),
+            Dtype::C64 => Complex::new(0.0f64, 0.0).into(),
+        };
+        let mut builder = ArrayBuilder::new(shape, chunk, data_type(dtype), fill);
+        self.compression.configure(&mut builder, dtype, &self.path)?;
         // a store is replaced whole: stale chunks of another shape must not survive
         if self.path.exists() {
             fs::remove_dir_all(&self.path).map_err(|e| zerr(&self.path, e))?;
@@ -507,21 +586,7 @@ impl Sink for ZarrOut {
         }
         let mut attrs = Map::new();
         attrs.insert(ATTR.into(), attribute(&marked));
-        let fill: zarrs::array::FillValue = match dtype {
-            Dtype::I8 => 0i8.into(),
-            Dtype::I16 => 0i16.into(),
-            Dtype::I32 => 0i32.into(),
-            Dtype::I64 => 0i64.into(),
-            Dtype::U8 => 0u8.into(),
-            Dtype::U16 => 0u16.into(),
-            Dtype::U32 => 0u32.into(),
-            Dtype::U64 => 0u64.into(),
-            Dtype::F32 => 0.0f32.into(),
-            Dtype::F64 => 0.0f64.into(),
-            Dtype::C32 => Complex::new(0.0f32, 0.0).into(),
-            Dtype::C64 => Complex::new(0.0f64, 0.0).into(),
-        };
-        let array = ArrayBuilder::new(shape, chunk, data_type(dtype), fill)
+        let array = builder
             .attributes(attrs)
             .build(store, "/")
             .map_err(|e| zerr(&self.path, e))?;

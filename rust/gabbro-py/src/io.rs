@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use gabbro_core::io::{Reader, Sink, Source, Writer};
 use gabbro_core::io::rsf::Encoding;
+use gabbro_core::io::zarr::Compression;
 use gabbro_core::{Dtype, Layout, Meta};
 use numpy::{PyArrayDescr, PyArrayDescrMethods, PyUntypedArray};
 use pyo3::exceptions::{PyTypeError, PyValueError};
@@ -61,31 +62,22 @@ pub(crate) fn dtype_from(dt: &Bound<'_, PyArrayDescr>) -> PyResult<Dtype> {
     })
 }
 
-/// open(path) -> Cube
-///
-/// An RSF file, a zarr store or an arrow stream (`.arrows`) read by the
-/// core, as `gb` reads it: an RSF file's samples memory-mapped (read-only)
-/// where they lie, the others' read into memory.
+/// Open a Zarr store lazily, memory-map RSF samples where possible,
+/// or read an Arrow stream into memory. Only Zarr supports writable access.
 #[pyfunction]
 #[pyo3(signature = (path, *, writable=false))]
 pub(crate) fn open(py: Python<'_>, path: PathBuf, writable: bool) -> PyResult<Cube> {
-    // a store is zarr-python's, read lazily (or read whole, without it)
     if path.join("zarr.json").is_file() {
-        match crate::cube::zarr(py) {
-            Ok(z) => {
-                let kw = PyDict::new(py);
-                kw.set_item("mode", if writable { "r+" } else { "r" })?;
-                let arr = z.call_method("open_array", (path.to_string_lossy(),), Some(&kw))?;
-                let meta = crate::cube::header_of(py, &arr, &path)?;
-                let meta = match meta {
-                    Some(m) => m,
-                    None => Meta::of_shape(&crate::cube::counts_of(&arr)?),
-                };
-                return Cube::make(&arr, meta);
-            }
-            Err(e) if writable => return Err(e),
-            Err(_) => {}
-        }
+        let z = py.import("zarr")?;
+        let kw = PyDict::new(py);
+        kw.set_item("mode", if writable { "r+" } else { "r" })?;
+        let arr = z.call_method("open_array", (path.to_string_lossy(),), Some(&kw))?;
+        let meta = crate::cube::header_of(py, &arr, &path)?;
+        let meta = match meta {
+            Some(m) => m,
+            None => Meta::of_shape(&crate::cube::counts_of(&arr)?),
+        };
+        return Cube::make(&arr, meta);
     }
     let mut opened = Reader::open(Some(&path)).map_err(err)?;
     if writable {
@@ -139,6 +131,7 @@ pub(crate) fn write_rsf(
     meta: &Meta,
     path: &Path,
     layout: Layout,
+    compression: Option<Compression>,
 ) -> PyResult<()> {
     if data.cast::<PyUntypedArray>().is_err() {
         // not numpy: streamed a slab at a time, never over the store it is read from
@@ -146,7 +139,7 @@ pub(crate) fn write_rsf(
         let inputs: Vec<PathBuf> = s.store.iter().cloned().collect();
         return py
             .detach(|| -> gabbro_core::Result<()> {
-                let mut out = Writer::create(Some(path), meta, s.dtype, layout, &inputs)?;
+                let mut out = Writer::create_with_compression(Some(path), meta, s.dtype, None, layout, &inputs, compression)?;
                 stream(&mut s, meta, &mut out)?;
                 out.finish()
             })
@@ -158,7 +151,7 @@ pub(crate) fn write_rsf(
     let dt = data.getattr("dtype")?;
     let dt = dt.cast::<PyArrayDescr>()?;
     let dtype = dtype_from(dt)?;
-    let mut out = Writer::create(Some(path), meta, dtype, layout, &mapped).map_err(err)?;
+    let mut out = Writer::create_with_compression(Some(path), meta, dtype, None, layout, &mapped, compression).map_err(err)?;
     out.start(meta, dtype).map_err(err)?;
     if dt.is_native_byteorder() == Some(false) {
         data = data.call_method1("astype", (numpy_dtype(dtype),))?;
@@ -166,4 +159,9 @@ pub(crate) fn write_rsf(
     let (bytes, _, _) = raw_bytes(py, &data)?;
     out.write(bytes.as_slice()?).map_err(err)?;
     out.finish().map_err(err)
+}
+
+
+pub(crate) fn preset(name: Option<&str>) -> PyResult<Option<Compression>> {
+    name.map(str::parse).transpose().map_err(PyValueError::new_err)
 }

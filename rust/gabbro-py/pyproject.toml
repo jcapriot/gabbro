@@ -15,14 +15,10 @@ build-backend = "maturin"
 
 [project]
 name            = "gabbro-rs"
-requires-python = ">=3.11"
-dependencies    = ["numpy>=1.24"]
+requires-python = ">=3.12"
+dependencies    = ["numpy>=2.0", "zarr>=3.4", "numcodecs>=0.17.1", "pcodec>=1.1"]
 license         = "Apache-2.0"
 dynamic         = ["version"]
-
-[project.optional-dependencies]
-## cubes on disk (Cube.zeros(..., path=), open(store) lazily, writable=True)
-zarr = ["zarr>=3"]
 
 [tool.maturin]
 ## the extension is gabbro_rs._gabbro_rs, under the python package in

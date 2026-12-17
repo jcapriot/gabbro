@@ -444,24 +444,20 @@ def test_any_array_like_is_kept_as_is():
     assert isinstance(Cube([[1.0, 2.0]]).data, np.ndarray)
 
 
-def test_without_zarr_python(work, monkeypatch):
+def test_missing_zarr_does_not_load_a_store_into_memory(work, monkeypatch):
     gr.open("in.rsf").write("c.zarr")
     monkeypatch.setitem(__import__("sys").modules, "zarr", None)
-    c = gr.open("c.zarr")
-    assert isinstance(c.data, np.ndarray)
-    np.testing.assert_array_equal(c.data, np.asarray(gr.open("in.rsf")))
-    for call in (lambda: Cube.zeros([4], path="z.zarr"), lambda: gr.open("c.zarr", writable=True)):
-        with pytest.raises(ImportError, match=r"gabbro-rs\[zarr\]"):
-            call()
-
-
-def test_zarr_2_counts_as_missing(work, monkeypatch):
-    import types
-
-    gr.open("in.rsf").write("c.zarr")
-    old = types.ModuleType("zarr")
-    old.__version__ = "2.18.7"
-    monkeypatch.setitem(__import__("sys").modules, "zarr", old)
-    np.testing.assert_array_equal(gr.open("c.zarr").data, np.asarray(gr.open("in.rsf")))
-    with pytest.raises(ImportError, match=r"gabbro-rs\[zarr\]"):
+    for writable in (False, True):
+        with pytest.raises(ImportError, match="zarr"):
+            gr.open("c.zarr", writable=writable)
+    with pytest.raises(ImportError, match="zarr"):
         Cube.zeros([4], path="z.zarr")
+
+
+def test_compressed_store_opens_lazily(work):
+    import zarr
+
+    gr.open("in.rsf").write("c.zarr", compression="pcodec")
+    c = gr.open("c.zarr")
+    assert isinstance(c.data, zarr.Array)
+    np.testing.assert_array_equal(c.data[0], np.asarray(gr.open("in.rsf"))[0])

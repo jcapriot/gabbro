@@ -393,6 +393,24 @@ fn a_store_round_trips_the_samples_and_header() {
 }
 
 #[test]
+fn lossless_presets_round_trip_and_require_a_store() {
+    let dir = workdir("compression");
+    let mut values = samples();
+    values[..5].copy_from_slice(&[-0.0, f32::from_bits(1), f32::from_bits(0x7fc12345), f32::INFINITY, f32::NEG_INFINITY]);
+    fs::write(dir.join("in.rsf"), packed(&values)).unwrap();
+    for preset in ["none", "portable", "fast", "compact", "pcodec"] {
+        let option = format!("--compression={preset}");
+        ok(gb(&dir, &["window", &option, "in.rsf", "out.zarr"]).output().unwrap());
+        let got = store_samples(&dir, "out.zarr");
+        assert!(got.iter().map(|v| v.to_bits()).eq(values.iter().map(|v| v.to_bits())), "{preset}");
+    }
+    for (preset, path) in [("fast", "x.rsf"), ("compact", "x.arrows"), ("bogus", "x.zarr")] {
+        let out = gb(&dir, &["window", &format!("--compression={preset}"), "in.rsf", path]).output().unwrap();
+        assert!(!out.status.success() && !dir.join(path).exists());
+    }
+}
+
+#[test]
 fn a_store_of_zeros_keeps_every_chunk() {
     // zarr leaves out a chunk of fill values by default (it reads back the
     // same), but a store gb writes has every chunk on disk

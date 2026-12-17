@@ -47,6 +47,7 @@ const CHAIN_OPTIONS: &[(&str, &str)] = &[
     ("files", "the files are the chain's"),
     ("out", "--out is the chain's"),
     ("o", "-o is the chain's"),
+    ("compression", "--compression is the chain's"),
     ("format", "--format is the chain's"),
     ("rsf_reldatapath", "--rsf-reldatapath is the chain's"),
     ("rsf_absdatapath", "--rsf-absdatapath is the chain's"),

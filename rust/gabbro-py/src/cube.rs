@@ -13,7 +13,7 @@ use gabbro_core::meta::history_line_ok;
 use gabbro_core::io::zarr::{attribute_json, chunk_shape, meta_of_json};
 use gabbro_core::{Axis, Kv, Meta, Value};
 use numpy::{PyArray1, PyUntypedArray};
-use pyo3::exceptions::{PyImportError, PyTypeError, PyValueError};
+use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple, PyType};
 
@@ -156,18 +156,6 @@ fn storage<'py>(ob: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
     if is_storage(ob)? { Ok(ob.clone()) } else { ob.py().import("numpy")?.call_method1("asanyarray", (ob,)) }
 }
 
-/// zarr-python, or the ImportError saying how to get it.
-/// zarr-python 2 counts as missing: its API and store layout are older.
-pub(crate) fn zarr(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
-    let missing = || PyImportError::new_err("a cube on disk needs zarr-python 3: pip install gabbro-rs[zarr]");
-    let z = py.import("zarr").map_err(|e| if e.is_instance_of::<PyImportError>(py) { missing() } else { e })?;
-    let version: String = z.getattr("__version__").and_then(|v| v.extract()).unwrap_or_default();
-    match version.split('.').next().and_then(|m| m.parse::<u32>().ok()) {
-        Some(major) if major >= 3 => Ok(z),
-        _ => Err(missing()),
-    }
-}
-
 /// The header a store's "gabbro" attribute gives (a `zarr.Array`, or
 /// anything with an `attrs` mapping holding one), or None. `name` names it
 /// in messages.
@@ -247,7 +235,7 @@ fn shortcut(
     }
     // a type gb can read back, so the store works with every tool
     dtype_from(dt.cast()?)?;
-    let zarr = zarr(py)?;
+    let zarr = py.import("zarr")?;
     if path.exists() {
         return Err(PyValueError::new_err(format!("{} exists; a new store is never written over something", path.display())));
     }
@@ -491,15 +479,17 @@ impl Cube {
     /// header's under (True for gabbro/rsf in the user's cache directory). RSF has no data_format for
     /// complex128, int64, int8 or the unsigned types past uint8, so a cube
     /// of one of those is refused: write it to a zarr store instead.
-    #[pyo3(signature = (path, *, reldatapath=None, absdatapath=None))]
+    /// Zarr compression can be none (default), portable, fast, compact or pcodec.
+    #[pyo3(signature = (path, *, reldatapath=None, absdatapath=None, compression=None))]
     fn write(
         &self,
         py: Python<'_>,
         path: PathBuf,
         reldatapath: Option<&Bound<'_, PyAny>>,
         absdatapath: Option<&Bound<'_, PyAny>>,
+        compression: Option<&str>,
     ) -> PyResult<()> {
-        write_rsf(py, self.data.bind(py), &self.meta, &path, crate::pipeline::layout(reldatapath, absdatapath)?)
+        write_rsf(py, self.data.bind(py), &self.meta, &path, crate::pipeline::layout(reldatapath, absdatapath)?, crate::io::preset(compression)?)
     }
 
     fn __reduce__<'py>(slf: &Bound<'py, Self>) -> PyResult<(Bound<'py, PyType>, Bound<'py, PyTuple>)> {

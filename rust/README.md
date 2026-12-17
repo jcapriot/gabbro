@@ -146,7 +146,7 @@ That gives the same axes, keys and samples as `gb bandpass --flo=5 --fhi=60 shot
 
 ### Cubes on disk
 
-A cube can live in a Zarr store and be read and written a chunk at a time, through zarr-python (an optional extra, `pip install gabbro-rs[zarr]`):
+A cube can live in a Zarr store and be read and written a chunk at a time, through zarr-python, included with `pip install gabbro-rs` on Python 3.12 or newer:
 
 ```python
 c = gr.Cube.zeros([gr.Axis(1000, 0.004, label="Time"), 600, 5], path="shots.zarr")
@@ -155,7 +155,7 @@ gr.open("shots.zarr")       # lazy, read only; writable=True opens it r+
 np.asarray(c)               # reads the whole store
 ```
 
-The store is laid out the way `gb` writes one (whole traces per chunk, about 8 MiB, no compressor, the header in the `gabbro` attribute), so `gb` reads it and the other way round. A chunk never written takes no space and reads as the fill value. `cube.replace(...)` leaves the store alone and `cube.save_header()` writes the cube's header back to it. Without zarr-python, `open` still reads a store, into memory.
+The store is laid out the way `gb` writes one (whole traces per chunk, about 8 MiB, no compressor, the header in the `gabbro` attribute), so `gb` reads it and the other way round. A chunk never written takes no space and reads as the fill value. `cube.replace(...)` leaves the store alone and `cube.save_header()` writes the cube's header back to it.
 
 Tools never load a store-backed cube whole. A `zarr.Array` in a local directory is read by the core itself (zarrs, with the cube's own header, so a `replace`d one is honored), and any other array-like (a remote or in-memory store, h5py, dask) is read a slab of whole traces at a time through its indexing. `Cube.write` streams the same way. A `gb` run writing a store marks its history line ` (unfinished)` until its last row is in, and the reader refuses a store still marked, so a killed run can't be mistaken for one with chunks never written.
 
@@ -174,3 +174,27 @@ An absolute datapath's directory can be given as any path (a relative one is the
 - `--describe` and the flow engine's integration are not ported, so `gb run` still drives the C tools.
 - `smooth` holds the whole array in memory, as the C tool does, and `window` reads a piped input whole (a file input is memory-mapped). `fft1`, `bandpass` and `transp` stream. With box sums, smoothing a slow axis could stream too, holding about 2r planes of it at a time.
 - CI builds the wheel only to test it: no wheels are published, and there is no conda or PyPI packaging.
+
+## Lossless Zarr compression
+
+`gb window --compression=fast in.rsf out.zarr` selects a preset for the output.
+For a chain, put the option on the chain itself. In Python use
+`cube.write("out.zarr", compression="fast")` or pass `compression="fast"`
+alongside `out=` to a tool or `gr.chain`. RSF and Arrow reject this option.
+Readers select codecs from the Zarr v3 metadata. The chunk grid stays the same.
+
+| Preset | Encoding | Reader requirements |
+| --- | --- | --- |
+| `none` (default) | Raw bytes | Basic Zarr v3 |
+| `portable` | Zstd level 1 | Zstd |
+| `fast` | Blosc LZ4 level 3 with bitshuffle | Blosc with LZ4 |
+| `compact` | Blosc Zstd level 3 with byte shuffle | Blosc with Zstd |
+| `pcodec` | Pcodec level 8 with automatic prediction | Experimental `numcodecs.pcodec` extension |
+
+The Rust CLI and standard Python installation support all five presets.
+Pcodec accepts real integer and floating
+point samples of at least 16 bits. For complex and 8-bit samples, use one
+of the other presets. Python's on-disk allocation helpers such as
+`Cube.zeros(path=...)` still create uncompressed arrays.
+
+See the [filesystem benchmark and network estimates](../benchmarks/zarr.md).

@@ -31,7 +31,7 @@ Axes are listed axis 1 first, and axis 1 is numpy's last axis: a cube
 of shape ``(n3, n2, n1)`` has ``axes == (axis1, axis2, axis3)``.
 
 A cube's samples can be any array-like: numpy, or a ``zarr.Array`` for a
-cube on disk (``pip install gabbro-rs[zarr]``):
+cube on disk:
 
 >>> c = gr.Cube.zeros([gr.Axis(1000, 0.004), 600, 5], path="shots.zarr")
 >>> c.data[2] = traces
@@ -54,13 +54,13 @@ def _tool(name):
     """A python function for ``gb <name>``: its options as keywords, parsed
     by the tool's own parser and run through the same pipeline."""
 
-    def run(src, /, *, out=None, reldatapath=None, absdatapath=None, d=None, o=None, **options):
-        return kernels.run_tool(name, src, out=out, reldatapath=reldatapath, absdatapath=absdatapath, d=d, o=o, **options)
+    def run(src, /, *, out=None, reldatapath=None, absdatapath=None, compression=None, d=None, o=None, **options):
+        return kernels.run_tool(name, src, out=out, reldatapath=reldatapath, absdatapath=absdatapath, compression=compression, d=d, o=o, **options)
 
     run.__name__ = run.__qualname__ = name
     run.__module__ = __name__
     run.__doc__ = (
-        f"{name}(src, /, *, out=None, reldatapath=None, absdatapath=None, d=None, o=None, **options)\n\n"
+        f"{name}(src, /, *, out=None, reldatapath=None, absdatapath=None, compression=None, d=None, o=None, **options)\n\n"
         f"``gb {name}`` in process. Each option is a keyword: ``--flo=5`` is ``flo=5``, a flag is\n"
         "``flag=True``, a per-axis ``--n=1=256`` is ``n={1: 256}`` (or a sequence by axis, None\n"
         "leaving an axis alone), and a hyphen is an underscore. ``src`` is a path, a cube or a\n"

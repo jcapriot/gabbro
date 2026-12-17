@@ -13,6 +13,7 @@
 
 import numpy as np
 import pytest
+import zarr
 
 import gabbro_rs as g
 from gabbro_rs import Axis, Cube
@@ -53,14 +54,12 @@ def same(x, y):
 
 
 def test_store_backed_cube_matches_the_numpy_path(tmp_path):
-    pytest.importorskip("zarr")
     c = store(tmp_path)
     assert len(list((tmp_path / "s.zarr" / "c").iterdir())) == 2
     same(g.smooth(c, rect={1: 3}), g.smooth(Cube(A, AXES), rect={1: 3}))
 
 
 def test_route2_uses_the_cube_header(tmp_path):
-    pytest.importorskip("zarr")
     c = store(tmp_path)
     c2 = c.replace(axes=[Axis(1000, 0.002), Axis(600), Axis(5)])
     got = g.bandpass(c2, flo=5, fhi=60)
@@ -70,7 +69,6 @@ def test_route2_uses_the_cube_header(tmp_path):
 
 
 def test_a_remote_like_zarr_array_goes_by_slabs():
-    zarr = pytest.importorskip("zarr")
     z = zarr.create_array(store=zarr.storage.MemoryStore(), shape=A.shape, chunks=(2, 600, 1000), dtype="f4")
     z[:] = A
     same(g.smooth(Cube(z, AXES), rect={1: 3}), g.smooth(Cube(A, AXES), rect={1: 3}))
@@ -89,7 +87,6 @@ def test_big_endian_slabs_are_converted():
 
 
 def test_bare_array_likes_come_back_plain(tmp_path):
-    zarr = pytest.importorskip("zarr")
     store(tmp_path)
     z = zarr.open_array(tmp_path / "s.zarr", mode="r")
     for x in (z, Wrapped(A)):
@@ -99,14 +96,12 @@ def test_bare_array_likes_come_back_plain(tmp_path):
 
 
 def test_history_names_the_store(tmp_path):
-    pytest.importorskip("zarr")
     c = store(tmp_path)
     assert g.smooth(c, rect={1: 3}).history[-1].endswith(f"< {(tmp_path / 's.zarr').resolve()}")
     assert g.smooth(Cube(Wrapped(A), AXES), rect={1: 3}).history[-1].endswith("< -")
 
 
 def test_out_cannot_overwrite_the_cubes_store(tmp_path):
-    pytest.importorskip("zarr")
     c = store(tmp_path)
     with pytest.raises(ValueError, match="also an input"):
         g.smooth(c, rect={1: 3}, out=tmp_path / "s.zarr")
@@ -118,7 +113,6 @@ def test_cube_write_streams_other_storage(tmp_path):
     Cube(w, AXES).write(tmp_path / "w.zarr")
     assert len(w.reads) > 1
     same(g.open(tmp_path / "w.zarr"), A)
-    pytest.importorskip("zarr")
     c = store(tmp_path)
     c.write(tmp_path / "x.rsf")
     back = g.open(tmp_path / "x.rsf")
@@ -129,14 +123,12 @@ def test_cube_write_streams_other_storage(tmp_path):
 
 
 def test_zero_length_store_through_a_tool(tmp_path):
-    pytest.importorskip("zarr")
     c = Cube.zeros([0, 5], path=tmp_path / "e.zarr")
     got = g.window(c, n={2: 2})
     assert got.shape == (2, 0)
 
 
 def test_out_cannot_overwrite_a_group_holding_the_cubes_array(tmp_path):
-    zarr = pytest.importorskip("zarr")
     grp = zarr.open_group(tmp_path / "grp.zarr", mode="w")
     a = grp.create_array("a", shape=(2, 8), dtype="f4", chunks=(2, 8))
     a[:] = 1.0
@@ -146,7 +138,6 @@ def test_out_cannot_overwrite_a_group_holding_the_cubes_array(tmp_path):
 
 
 def test_a_store_the_core_cannot_decode_goes_by_slabs(tmp_path):
-    zarr = pytest.importorskip("zarr")
     z = zarr.create_array(tmp_path / "b.zarr", shape=(3, 64), chunks=(2, 64), dtype="f4",
                           compressors=zarr.codecs.BloscCodec())
     z[:] = A[0, :3, :64]

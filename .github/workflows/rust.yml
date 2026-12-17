@@ -85,15 +85,15 @@ jobs:
       ## the oldest python the abi3 wheel supports, so a newer api can't slip in
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0      # v7.1.0
         with:
-          python-version: '3.11'
+          python-version: '3.12'
 
       - name: the python wheel and its tests
         run: |
           python -m venv ../.venv
           if [ -d ../.venv/Scripts ]; then py=../.venv/Scripts/python; else py=../.venv/bin/python; fi
-          "$py" -m pip install --quiet maturin numpy pytest "zarr>=3"
+          "$py" -m pip install --quiet maturin pytest
           "$py" -m maturin build --release --locked -m gabbro-py/Cargo.toml -o wheels
-          "$py" -m pip install --quiet --no-index --find-links wheels gabbro-rs
+          "$py" -m pip install --quiet wheels/*.whl
           "$py" -m pytest -q -rs gabbro-py/tests
 
   reference:

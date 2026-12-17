@@ -71,7 +71,7 @@ pub(crate) fn layout(reldatapath: Option<&Bound<'_, PyAny>>, absdatapath: Option
     })
 }
 
-/// chain(src, *steps, out=None, reldatapath=None, absdatapath=None)
+/// chain(src, *steps, out=None, reldatapath=None, absdatapath=None, compression=None)
 ///
 /// Run several tools as one pipeline, as `gb chain` does: each step is a
 /// tool and its options in the tool's own command-line form, e.g.
@@ -83,7 +83,7 @@ pub(crate) fn layout(reldatapath: Option<&Bound<'_, PyAny>>, absdatapath: Option
 /// otherwise it comes back as a cube (or a plain array, for one), in the
 /// formats the tools would have written. The GIL is released throughout.
 #[pyfunction]
-#[pyo3(signature = (src, *steps, out=None, reldatapath=None, absdatapath=None))]
+#[pyo3(signature = (src, *steps, out=None, reldatapath=None, absdatapath=None, compression=None))]
 pub(crate) fn chain<'py>(
     py: Python<'py>,
     src: &Bound<'py, PyAny>,
@@ -91,11 +91,12 @@ pub(crate) fn chain<'py>(
     out: Option<&Bound<'py, PyAny>>,
     reldatapath: Option<&Bound<'py, PyAny>>,
     absdatapath: Option<&Bound<'py, PyAny>>,
+    compression: Option<&str>,
 ) -> PyResult<Bound<'py, PyAny>> {
-    run(py, src, &words(py, &steps)?, out_path(out)?, layout(reldatapath, absdatapath)?, None, None)
+    run(py, src, &words(py, &steps)?, out_path(out)?, layout(reldatapath, absdatapath)?, crate::io::preset(compression)?, None, None)
 }
 
-/// run_tool(name, src, /, *, out=None, reldatapath=None, absdatapath=None, d=None, o=None, **options)
+/// run_tool(name, src, /, *, out=None, reldatapath=None, absdatapath=None, compression=None, d=None, o=None, **options)
 ///
 /// One tool, its options given as keywords and turned into the tool's own
 /// command-line words, parsed by the tool's clap parser and run through
@@ -104,7 +105,7 @@ pub(crate) fn chain<'py>(
 /// list is a comma list. `d` and `o` give a plain array's axes, the same
 /// way per axis (defaults 1 and 0). gabbro_rs.window and the rest are this.
 #[pyfunction]
-#[pyo3(signature = (name, src, /, *, out=None, reldatapath=None, absdatapath=None, d=None, o=None, **options))]
+#[pyo3(signature = (name, src, /, *, out=None, reldatapath=None, absdatapath=None, compression=None, d=None, o=None, **options))]
 #[allow(clippy::too_many_arguments, reason = "the python call's keywords")]
 pub(crate) fn run_tool<'py>(
     py: Python<'py>,
@@ -113,6 +114,7 @@ pub(crate) fn run_tool<'py>(
     out: Option<&Bound<'py, PyAny>>,
     reldatapath: Option<&Bound<'py, PyAny>>,
     absdatapath: Option<&Bound<'py, PyAny>>,
+    compression: Option<&str>,
     d: Option<&Bound<'py, PyAny>>,
     o: Option<&Bound<'py, PyAny>>,
     options: Option<&Bound<'py, PyDict>>,
@@ -122,7 +124,7 @@ pub(crate) fn run_tool<'py>(
         v.map(|v| axis_items(what, v)?.into_iter().map(|(ax, x)| Ok((ax, x.extract::<f64>()?))).collect()).transpose().map(Option::unwrap_or_default)
     };
     let (d, o) = (axes("d", d)?, axes("o", o)?);
-    run(py, src, &words, out_path(out)?, layout(reldatapath, absdatapath)?, Some(&d), Some(&o))
+    run(py, src, &words, out_path(out)?, layout(reldatapath, absdatapath)?, crate::io::preset(compression)?, Some(&d), Some(&o))
 }
 
 /// `out` is where to write the result, so a path (a str or os.PathLike).
@@ -252,9 +254,13 @@ fn run<'py>(
     words: &[String],
     out: Option<PathBuf>,
     layout: Layout,
+    compression: Option<gabbro_core::io::zarr::Compression>,
     d: Option<&[(usize, f64)]>,
     o: Option<&[(usize, f64)]>,
 ) -> PyResult<Bound<'py, PyAny>> {
+    if compression.is_some() && out.is_none() {
+        return Err(PyValueError::new_err("compression requires a Zarr output path"));
+    }
     let axes_given = d.is_some_and(|v| !v.is_empty()) || o.is_some_and(|v| !v.is_empty());
     // the history names the input file the chain reads, or a pipe ("-")
     // for samples handed over from python
@@ -275,7 +281,7 @@ fn run<'py>(
                 Some(o) => {
                     // every refusal before the output exists, and never the input itself
                     let (out_meta, out_dtype) = p.header(&inp.meta(), inp.dtype())?;
-                    let mut sink = Writer::create(Some(o), &out_meta, out_dtype, layout, &inp.files())?;
+                    let mut sink = Writer::create_with_compression(Some(o), &out_meta, out_dtype, None, layout, &inp.files(), compression)?;
                     run_files(&p, &mut inp, &mut sink)?;
                     sink.finish()?;
                     Ok(Collect::default())
@@ -321,7 +327,7 @@ fn run<'py>(
             match &out {
                 Some(o) => {
                     let (out_meta, out_dtype) = p.header(&meta, s.dtype)?;
-                    let mut sink = Writer::create(Some(o), &out_meta, out_dtype, layout, &inputs)?;
+                    let mut sink = Writer::create_with_compression(Some(o), &out_meta, out_dtype, None, layout, &inputs, compression)?;
                     p.run(&meta, s.dtype, &mut *s.source, &mut sink)?;
                     s.source.end()?;
                     sink.finish()?;
@@ -356,7 +362,7 @@ fn run<'py>(
             Some(o) => {
                 // every refusal before the output exists, and never a file the data is mapped from
                 let (out_meta, out_dtype) = p.header(&meta, dtype)?;
-                let mut sink = Writer::create(Some(o), &out_meta, out_dtype, layout, &mapped)?;
+                let mut sink = Writer::create_with_compression(Some(o), &out_meta, out_dtype, None, layout, &mapped, compression)?;
                 p.run(&meta, dtype, &mut source, &mut sink)?;
                 sink.finish()?;
                 Ok(Collect::default())

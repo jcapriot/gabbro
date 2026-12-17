@@ -15,7 +15,7 @@ use gabbro_core::pipeline::{self, Pipeline, Step};
 use gabbro_core::{bail, Dtype, Error, Layout, Meta, Result, VERSION};
 
 /// Arguments that route files or place bytes, never stamped.
-const ROUTING: &[&str] = &["files", "out", "o", "format", "rsf_reldatapath", "rsf_absdatapath", "verbose"];
+const ROUTING: &[&str] = &["files", "out", "o", "format", "compression", "rsf_reldatapath", "rsf_absdatapath", "verbose"];
 
 /// What an output is written as (`--format`).
 #[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +46,9 @@ pub struct Common {
     /// .arrows, and on stdout an arrow stream
     #[arg(long, value_enum, value_name = "FORMAT", help_heading = "Output")]
     pub format: Option<OutFormat>,
+    /// lossless Zarr compression: none (default), portable, fast, compact or pcodec
+    #[arg(long, value_name = "PRESET", help_heading = "Output")]
+    pub compression: Option<gabbro_core::io::zarr::Compression>,
     /// an RSF output's samples in a file of their own at DIR/<name>@, DIR
     /// relative to the header (beside it when no DIR is given), and in= that
     /// relative path, so the two move together. Without this or
@@ -85,7 +88,7 @@ impl Common {
     /// The output `path` (stdout for None) for a cube `meta` describes
     /// with samples of `dtype`, as these options say.
     pub fn writer(&self, path: Option<&Path>, meta: &Meta, dtype: Dtype, inputs: &[PathBuf]) -> Result<Writer> {
-        Writer::create_as(path, meta, dtype, self.container(), self.layout(), inputs)
+        Writer::create_with_compression(path, meta, dtype, self.container(), self.layout(), inputs, self.compression)
     }
 
     /// `n` inputs and the output: the positionals in order, `--out`

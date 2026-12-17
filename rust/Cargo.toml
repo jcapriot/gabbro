@@ -29,7 +29,7 @@ clap        = { version = "4.6", features = ["derive", "string"] }
 memmap2     = "0.9"
 num-complex = { version = "0.4", features = ["bytemuck"] }
 numpy       = "0.30"
-pyo3        = { version = "0.30", features = ["extension-module", "abi3-py311"] }
+pyo3        = { version = "0.30", features = ["extension-module", "abi3-py312"] }
 rayon       = "1.12"
 realfft     = "3.5"
 num-traits  = "0.2"
@@ -37,7 +37,7 @@ filepath    = "0.2"
 same-file   = "1"
 sysinfo     = { version = "0.40", default-features = false, features = ["system"] }
 winapi-util = "0.1"
-zarrs       = { version = "0.23", default-features = false, features = ["filesystem", "zstd"] }
+zarrs       = { version = "0.23", default-features = false, features = ["filesystem", "zstd", "blosc", "pcodec"] }
 serde_json  = { version = "1.0.157", features = ["float_roundtrip"] }
 arrow-array  = { version = "60", default-features = false }
 arrow-buffer = { version = "60", default-features = false }

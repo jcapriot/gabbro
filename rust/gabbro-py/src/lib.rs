@@ -21,8 +21,7 @@
 //! a numpy array (a memmap included) in place, a `zarr.Array` in a local
 //! directory by the core's own Zarr reader, and anything else a slab of
 //! whole rows of its slowest axis at a time through its indexing
-//! (`slabs`). `open` gives a cube over `zarr.open_array` for a store when
-//! zarr-python is installed.
+//! (`slabs`). `open` gives a cube over `zarr.open_array` for a store.
 //!
 //! A native, C-contiguous, aligned float32 or float64 array (a memmap
 //! included) is used in place. Anything else (a big-endian `xdr_float`
